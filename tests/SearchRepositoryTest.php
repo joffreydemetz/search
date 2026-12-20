@@ -111,6 +111,15 @@ class SearchRepositoryTest extends TestCase
         $this->assertSame([$this->queries[1]], $this->executed);
     }
 
+    /** 1.1.0: the lookup read the component itself, so a component '' or '0' read as "no row" */
+    public function testAKnownTermOfAComponentNamedZeroIncrementsItsHits(): void
+    {
+        foreach (['', '0'] as $component) {
+            $this->assertTrue($this->save($this->capturingDatabase($component)));
+            $this->assertStringStartsWith('UPDATE #__search', (string) $this->queries[1]);
+        }
+    }
+
     public function testNewTermIsInserted(): void
     {
         $this->assertTrue($this->save($this->capturingDatabase(null)));

@@ -14,10 +14,16 @@
     ],
     "keywords": [
         "JDZ",
-        "content"
+        "search",
+        "highlight",
+        "excerpt",
+        "pagination"
     ],
     "require": {
         "php": ">=8.2",
+        "ext-dom": "*",
+        "ext-libxml": "*",
+        "ext-mbstring": "*",
         "jdz/database": "^2.1"
     },
     "require-dev": {

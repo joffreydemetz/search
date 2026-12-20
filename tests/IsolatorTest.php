@@ -295,4 +295,42 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame($expected, (new Isolator())->setRegexFromSearchArray($terms)->hasTerms());
     }
+
+    // --- 1.1.0 ---
+
+    /** mb_ereg_replace() (deprecated on PHP 8.6) gave null on invalid UTF-8: the excerpt was empty */
+    public function testContentThatIsNotValidUtf8KeepsAReadableExcerpt(): void
+    {
+        $this->assertSame('<p>caf? <strong>cr</strong>?me</p>', $this->excerpt(['cr'], "<p>caf\xe9  cr\xe8me</p>"));
+    }
+
+    /** \s is Unicode white space, as it was with mb_ereg_replace() */
+    public function testUnicodeWhiteSpaceRunsCollapse(): void
+    {
+        $this->assertSame(
+            '<p>un mot ; <strong>fin</strong></p>',
+            $this->excerpt(['fin'], "<p>un\u{202F} mot\u{00A0} ; fin</p>")
+        );
+    }
+
+    /** trim() strips a form feed on PHP 8.6 only: the same on every version */
+    public function testAFormFeedParagraphIsSkippedOnEveryPhpVersion(): void
+    {
+        $this->assertSame('<p>Beta.</p>', $this->excerpt([], "<p>\f</p><p>Beta.</p>"));
+    }
+
+    /** libxml_use_internal_errors(true) stayed on for the whole process, its errors piled up */
+    public function testHighlightRestoresTheLibxmlErrorMode(): void
+    {
+        $previous = libxml_use_internal_errors(false);
+
+        try {
+            $this->excerpt(['x'], '<p>x <unknown-tag>y</unknown-tag></p>');
+
+            $this->assertFalse(libxml_use_internal_errors(false));
+            $this->assertSame([], libxml_get_errors());
+        } finally {
+            libxml_use_internal_errors($previous);
+        }
+    }
 }

@@ -270,6 +270,11 @@ class SearcherTest extends TestCase
             'contains, trailing space' => ['contains', 'foo ', "(title LIKE '%foo%')", ['foo']],
             'contains, double space' => ['contains', 'foo  bar', "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
             'words, leading space' => ['', ' foo bar', "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
+            // 1.1.0: only the space separated words
+            'words, a tab' => ['', "foo\tbar", "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
+            'words, a trailing newline' => ['', "foo\n", "((title LIKE '%foo%'))", ['foo']],
+            'contains, a non-breaking space' => ['contains', "foo\u{00A0}bar", "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
+            'words, a word that is not valid UTF-8 is kept' => ['', "caf\xe9 bar", "((title LIKE '%caf\xe9%' AND title LIKE '%bar%'))", ["caf\xe9", 'bar']],
         ];
     }
 
@@ -303,6 +308,49 @@ class SearcherTest extends TestCase
     {
         $query = new SelectQuery();
         $searcher = $this->searcher()->setType($type)->setTerm('   ');
+
+        $searcher->makeQuery($query);
+
+        $this->assertSame("SELECT 'pages' AS component", (string) $query);
+        $this->assertSame([], $searcher->regex());
+    }
+
+    // --- 1.1.0 ---
+
+    /** a NULL content column (or none) was a TypeError in Isolator::setContent() */
+    public static function noContentProvider(): array
+    {
+        return [
+            'null' => [['content' => null]],
+            'missing' => [[]],
+        ];
+    }
+
+    #[DataProvider('noContentProvider')]
+    public function testARowWithoutContentGetsAnEmptyExcerpt(array $row): void
+    {
+        $rows = [(object) $row];
+
+        $this->searcher()->setTerm('zz')->parseResults($rows);
+
+        $this->assertSame('<p></p>', $rows[0]->content);
+    }
+
+    /** it was an Error (typed property accessed before initialization) */
+    public function testMakeQueryWithoutADatabaseThrowsASearchException(): void
+    {
+        $searcher = new class extends Searcher {
+        };
+
+        $this->expectException(SearchException::class);
+        $searcher->setName('pages')->setFields(['title'])->setTerm('x')->makeQuery(new SelectQuery());
+    }
+
+    /** trim() strips a form feed on PHP 8.6 only: the same on every version */
+    public function testAFormFeedTermIsAnEmptySearchOnEveryPhpVersion(): void
+    {
+        $query = new SelectQuery();
+        $searcher = $this->searcher()->setTerm("\f");
 
         $searcher->makeQuery($query);
 

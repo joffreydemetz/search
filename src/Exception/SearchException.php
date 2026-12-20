@@ -3,7 +3,7 @@
 namespace JDZ\Search\Exception;
 
 /**
- * A search that cannot be built (no field to search in).
+ * A search that cannot be built (no database, or no field to search in).
  *
  * @author Joffrey Demetz <joffrey.demetz@gmail.com>
  */

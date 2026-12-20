@@ -8,6 +8,9 @@ use JDZ\Database\Query\SelectQuery;
 use JDZ\Database\Query\UpdateQuery;
 
 /**
+ * The search log: one row of #__search per component and term (see
+ * data/sql), its hits counted by save().
+ *
  * @author Joffrey Demetz <joffrey.demetz@gmail.com>
  */
 class SearchRepository
@@ -16,24 +19,43 @@ class SearchRepository
   protected string $component;
   protected string $term;
 
+  /**
+   * The database holding #__search; required by save().
+   */
   public function setDbo(DatabaseInterface $dbo): static
   {
     $this->dbo = $dbo;
     return $this;
   }
 
+  /**
+   * The component searched, a searcher's name; required by save().
+   */
   public function setComponent(string $component): static
   {
     $this->component = $component;
     return $this;
   }
 
+  /**
+   * The term searched, stored as given; required by save().
+   */
   public function setTerm(string $term): static
   {
     $this->term = $term;
     return $this;
   }
 
+  /**
+   * Records one search: adds 1 to the hits of the component and term row,
+   * or inserts the row (hits from the column default, 1) when the lookup
+   * finds none or fails.
+   *
+   * @return bool  true once recorded; false when the database threw, the
+   *   exception swallowed
+   * @throws \Error when the database, the component or the term was not set
+   *   (an uninitialized property is not caught)
+   */
   public function save(): bool
   {
     try {
@@ -50,7 +72,8 @@ class SearchRepository
             ->bindValue(':term', $this->term)
         );
 
-        $exists = (bool) $this->dbo->loadResult();
+        // a row came back: its value is the component, which may be '' or '0'
+        $exists = null !== $this->dbo->loadResult();
       } catch (\Exception $e) {}
 
       if ($exists) {

@@ -16,12 +16,24 @@ class Isolator
   private string $regex = '';
   private string $content = '';
 
+  /**
+   * The number of words kept on each side of a paragraph's first match
+   * (default 10): before it, fewer when a sentence break comes near the edge
+   * of the window; after it, the word of the match plus that many.
+   */
   public function setNumWordsAround(int $numWordsAround): static
   {
     $this->numWordsAround = $numWordsAround;
     return $this;
   }
 
+  /**
+   * Sets the terms to highlight. Empty terms and terms that are not valid
+   * UTF-8 are dropped; the others match as literal text (their regex
+   * characters quoted), case-insensitively.
+   *
+   * @param string[] $searchArray  the terms, e.g. the words of a search
+   */
   public function setRegexFromSearchArray(array $searchArray): static
   {
     $terms = array_filter($searchArray, fn($term) => '' !== $term && mb_check_encoding($term, 'UTF-8'));
@@ -40,28 +52,53 @@ class Isolator
     return '' !== $this->regex;
   }
 
+  /**
+   * Sets the HTML to excerpt, cleaned: bytes that are not valid UTF-8 become
+   * '?' (mb_scrub), a curly apostrophe becomes a straight one, &nbsp; a space,
+   * runs of white space one space; style and class attributes are removed and
+   * every tag but div, blockquote, figure, figcaption, p, ul, ol, li and
+   * h1-h6 is stripped (its text kept).
+   */
   public function setContent(string $content): static
   {
     $this->content = $this->cleanContent($content);
     return $this;
   }
 
+  /**
+   * The cleaned content after setContent(), the excerpt after highlight().
+   */
   public function getContent(): string
   {
     return $this->content;
   }
 
+  /**
+   * Replaces the content with its excerpt, one <p> of HTML.
+   *
+   * Every text node of the content is a paragraph. Each paragraph that
+   * matches a term gives an excerpt around its first match (see
+   * setNumWordsAround()), escaped, every match of the excerpt in a <strong>
+   * and &hellip; where the paragraph was cut; the excerpts are joined by a
+   * space. When no paragraph matches, or no usable term is set, the result
+   * is the whole content: every paragraph, escaped, joined by ' [...] '.
+   * Runs of white space become one space. Call setContent() again before
+   * the next highlight().
+   */
   public function highlight(): static
   {
     $paragraphs = [];
 
-    libxml_use_internal_errors(true);
+    // the HTML of a content is rarely valid: collect libxml's errors, then drop them and restore the mode
+    $internalErrors = libxml_use_internal_errors(true);
 
     $root = new \DOMDocument('1.0', 'utf-8');
     $root->preserveWhiteSpace = false;
     // libxml reads HTML without a charset as Latin-1: hand it ASCII, the rest as numeric entities
     $html = mb_encode_numericentity($this->content, [0x80, 0x10FFFF, 0, 0x1FFFFF], 'UTF-8');
     $root->loadHtml('<html>' . $html . '</html>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD);
+    libxml_clear_errors();
+    libxml_use_internal_errors($internalErrors);
 
     $box = $root->getElementsByTagName('html');
     if ($box->length) {
@@ -88,7 +125,8 @@ class Isolator
       $this->content = '<p>' . implode(' [...] ', array_map($this->escape(...), $paragraphs)) . '</p>';
     }
 
-    $this->content = mb_ereg_replace('\s\s+', ' ', $this->content);
+    // /u: \s is Unicode white space, as it was with mb_ereg_replace() (deprecated on PHP 8.6)
+    $this->content = preg_replace('/\s\s+/u', ' ', $this->content) ?? $this->content;
     $this->content = str_replace('&hellip; &hellip;', '&hellip;', $this->content);
 
     return $this;
@@ -216,7 +254,7 @@ class Isolator
 
     if ($root->nodeType == XML_TEXT_NODE || $root->nodeType == XML_CDATA_SECTION_NODE) {
       $value = $root->nodeValue;
-      if ('' !== trim($value)) {
+      if ('' !== trim($value, " \n\r\t\v\0\f")) {
         $array['_type'] = '_text';
         $array['_content'] = $value;
         $paragraphs[] = $value;
@@ -228,15 +266,17 @@ class Isolator
 
   private function cleanContent(string $content): string
   {
+    // content that is not valid UTF-8 (a Latin-1 column, a cut sequence): each bad byte becomes ?
+    $content = mb_scrub($content, 'UTF-8');
     // a curly apostrophe reads as the straight one of the search term (the replace used to be a no-op)
     $content = str_replace("\u{2019}", "'", $content);
     $content = str_replace("œ", "&oelig;", $content);
     $content = str_replace("&nbsp;", " ", $content);
-    $content = mb_ereg_replace('\s\s+', ' ', $content);
-    $content = mb_ereg_replace(' style="[^"]+"', '', $content);
-    $content = mb_ereg_replace(' class="[^"]+"', '', $content);
-    $content = trim($content);
-    $content = mb_convert_encoding($content, 'UTF-8', 'auto');
+    $content = (string)preg_replace('/\s\s+/u', ' ', $content);
+    $content = (string)preg_replace('/ style="[^"]+"/', '', $content);
+    $content = (string)preg_replace('/ class="[^"]+"/', '', $content);
+    // the form feed too, on every PHP version (8.6 added it to trim()'s default list)
+    $content = trim($content, " \n\r\t\v\0\f");
     $content = strip_tags($content, '<div><blockquote><figure><figcaption><p><ul><ol><li><h1><h2><h3><h4><h5><h6>');
 
     return $content;
