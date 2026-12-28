@@ -135,7 +135,7 @@ class PaginationTest extends TestCase
 
         $this->assertSame(
             ['Start', 'Précédent', 'Suivant', 'End'],
-            [$nav->start->text, $nav->previous->text, $nav->next->text, $nav->end->text]
+            [$nav->start->text, $nav->previous->text, $nav->next->text, $nav->end->text],
         );
     }
 }

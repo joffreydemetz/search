@@ -7,6 +7,4 @@ namespace JDZ\Search\Exception;
  *
  * @author Joffrey Demetz <joffrey.demetz@gmail.com>
  */
-class SearchException extends \RuntimeException
-{
-}
+class SearchException extends \RuntimeException {}

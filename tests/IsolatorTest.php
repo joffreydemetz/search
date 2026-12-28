@@ -86,7 +86,7 @@ class IsolatorTest extends TestCase
 
         $this->assertSame(
             '<p>H1 [...] H2 [...] H3 [...] H4 [...] H5 [...] H6 [...] one [...] two [...] three [...] four [...] five [...] six [...] seven</p>',
-            $this->excerpt(['missing'], $html)
+            $this->excerpt(['missing'], $html),
         );
     }
 
@@ -218,7 +218,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             "<p>un <strong>\u{e9}t\u{e9}</strong> chaud</p>",
-            $this->excerpt(["\u{c9}T\u{c9}"], "<p>un \u{e9}t\u{e9} chaud</p>")
+            $this->excerpt(["\u{c9}T\u{c9}"], "<p>un \u{e9}t\u{e9} chaud</p>"),
         );
     }
 
@@ -252,7 +252,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             '<p><strong>care</strong> for <strong>care</strong> and <strong>care</strong></p>',
-            $this->excerpt(['care'], '<p>care for care and care</p>')
+            $this->excerpt(['care'], '<p>care for care and care</p>'),
         );
     }
 
@@ -260,7 +260,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             '<p>start <strong>target</strong> w1 w2 w3 w4 w5 &hellip;</p>',
-            $this->excerpt(['target'], '<p>start target w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12</p>', 5)
+            $this->excerpt(['target'], '<p>start target w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12</p>', 5),
         );
     }
 
@@ -268,7 +268,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             '<p>a <strong>x</strong> b c <strong>x</strong> d &hellip;</p>',
-            $this->excerpt(['x'], '<p>a x b c x d e f g x h</p>', 4)
+            $this->excerpt(['x'], '<p>a x b c x d e f g x h</p>', 4),
         );
     }
 
@@ -277,7 +277,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             "<p>vive <strong>l'eau</strong> fra\u{ee}che</p>",
-            $this->excerpt(["l'eau"], "<p>vive l\u{2019}eau fra\u{ee}che</p>")
+            $this->excerpt(["l'eau"], "<p>vive l\u{2019}eau fra\u{ee}che</p>"),
         );
     }
 
@@ -309,7 +309,7 @@ class IsolatorTest extends TestCase
     {
         $this->assertSame(
             '<p>un mot ; <strong>fin</strong></p>',
-            $this->excerpt(['fin'], "<p>un\u{202F} mot\u{00A0} ; fin</p>")
+            $this->excerpt(['fin'], "<p>un\u{202F} mot\u{00A0} ; fin</p>"),
         );
     }
 

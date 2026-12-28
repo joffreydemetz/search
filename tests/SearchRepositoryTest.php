@@ -79,7 +79,7 @@ class SearchRepositoryTest extends TestCase
             'SELECT component' . PHP_EOL
             . 'FROM #__search' . PHP_EOL
             . 'WHERE component = :component AND term = :term',
-            (string) $query
+            (string) $query,
         );
         $this->assertSame(self::expectedBindings(), self::bindings($query));
     }
@@ -90,7 +90,7 @@ class SearchRepositoryTest extends TestCase
             'INSERT INTO #__search' . PHP_EOL
             . '(component, term)' . PHP_EOL
             . 'VALUES (:component, :term)',
-            (string) $query
+            (string) $query,
         );
         $this->assertSame(self::expectedBindings(), self::bindings($query));
     }
@@ -105,7 +105,7 @@ class SearchRepositoryTest extends TestCase
             'UPDATE #__search' . PHP_EOL
             . 'SET hits = hits+1' . PHP_EOL
             . 'WHERE component = :component AND term = :term',
-            (string) $this->queries[1]
+            (string) $this->queries[1],
         );
         $this->assertSame(self::expectedBindings(), self::bindings($this->queries[1]));
         $this->assertSame([$this->queries[1]], $this->executed);

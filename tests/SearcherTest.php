@@ -105,7 +105,7 @@ class SearcherTest extends TestCase
         $this->assertSame(
             "SELECT 'pages' AS component" . PHP_EOL
             . "WHERE (title LIKE '%foo%' OR body LIKE '%foo%' OR summary LIKE '%foo%')",
-            (string) $query
+            (string) $query,
         );
     }
 
@@ -179,7 +179,7 @@ class SearcherTest extends TestCase
 
         $this->assertSame(
             '<p>&hellip; w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 <strong>with care</strong>, always.</p>',
-            $rows[0]->content
+            $rows[0]->content,
         );
         $this->assertSame('<p>Alpha. [...] Beta.</p>', $rows[1]->content);
     }
@@ -339,8 +339,7 @@ class SearcherTest extends TestCase
     /** it was an Error (typed property accessed before initialization) */
     public function testMakeQueryWithoutADatabaseThrowsASearchException(): void
     {
-        $searcher = new class extends Searcher {
-        };
+        $searcher = new class extends Searcher {};
 
         $this->expectException(SearchException::class);
         $searcher->setName('pages')->setFields(['title'])->setTerm('x')->makeQuery(new SelectQuery());
