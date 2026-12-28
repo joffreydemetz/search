@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0 — 2026-12-28
+
+Requires PHP 8.5 (tested on 8.5 and 8.6) and `jdz/database ^3.0`. Read [UPGRADE.md](UPGRADE.md) before moving from 1.x. The SQL of a search and the excerpt of a row that matches do not change.
+
+- **A row whose content does not match gets the first `numWordsAround × 2` words of it** (28 for a searcher), not the whole content. It is a row found through another column, or by an accent-insensitive collation.
+- A term made only of non-breaking spaces is an empty search: it built `WHERE ()`, which the database refuses.
+- `setType()` takes a `SearchType` (`Exact`, `Contains`, `Words`); `SearchType::fromInput()` reads the value of a form.
+- `setFields()` replaces the fields, the new `addFields()` adds to them.
+- `parseResults()` takes the rows by value: they are objects, still changed in place.
+- `Isolator::setTerms(string ...$terms)` replaces `setRegexFromSearchArray()`.
+- `Pagination::getNav()` returns a `PaginationNav` of `PaginationLink`, or `null`. The unused `ALL` and `VIEW_ALL` texts are gone.
+- `SearchRepository::save()` returns nothing and lets a database error through (it returned `false`). It updates the row, or inserts it when there is none; two visitors who search the same new term at once are both counted. A term is scrubbed and cut to 255 characters, and a missing setting throws `SearchException`.
+- `data/sql/search.mysql.sql`: `hits` is an `INT UNSIGNED` (a `SMALLINT` stops at 65,535), and the index that doubled the primary key is gone.
+- Every file declares `strict_types`. `Isolator`, `Pagination` and `SearchRepository` are `final`.
+
 ## 1.1.0 — 2026-12-20
 
 PHP 8.2 to 8.6 compatibility; still `php >=8.2`. Read [UPGRADE.md](UPGRADE.md) for what 2.0.0 changes.

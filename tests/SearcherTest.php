@@ -1,11 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search\Tests;
 
 use JDZ\Database\Contract\DatabaseInterface;
 use JDZ\Database\Query\SelectQuery;
 use JDZ\Search\Exception\SearchException;
 use JDZ\Search\Searcher;
+use JDZ\Search\SearchType;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -52,27 +55,22 @@ class SearcherTest extends TestCase
     {
         return [
             'exact matches the whole phrase in any field' => [
-                'exact',
+                SearchType::Exact,
                 'foo bar',
                 "(title LIKE '%foo bar%' OR body LIKE '%foo bar%')",
             ],
             'exact quotes the term through the database' => [
-                'exact',
+                SearchType::Exact,
                 "l'eau",
                 "(title LIKE '%l\\'eau%' OR body LIKE '%l\\'eau%')",
             ],
             'contains matches any word in any field' => [
-                'contains',
+                SearchType::Contains,
                 'foo bar',
                 "(title LIKE '%foo%' OR title LIKE '%bar%' OR body LIKE '%foo%' OR body LIKE '%bar%')",
             ],
             'words matches every word within one field' => [
-                '',
-                'foo bar',
-                "((title LIKE '%foo%' AND title LIKE '%bar%') OR (body LIKE '%foo%' AND body LIKE '%bar%'))",
-            ],
-            'unknown type falls back to words' => [
-                'fuzzy',
+                SearchType::Words,
                 'foo bar',
                 "((title LIKE '%foo%' AND title LIKE '%bar%') OR (body LIKE '%foo%' AND body LIKE '%bar%'))",
             ],
@@ -80,7 +78,7 @@ class SearcherTest extends TestCase
     }
 
     #[DataProvider('strategyProvider')]
-    public function testSearchStrategyBuildsTheWhereClause(string $type, string $term, string $where): void
+    public function testSearchStrategyBuildsTheWhereClause(SearchType $type, string $term, string $where): void
     {
         $query = new SelectQuery();
 
@@ -90,15 +88,15 @@ class SearcherTest extends TestCase
         $this->assertSame([], $query->getBounded());
     }
 
-    public function testSetFieldsMergesWithoutDuplicates(): void
+    public function testAddFieldsMergesWithoutDuplicates(): void
     {
         $query = new SelectQuery();
 
         $this->searcher()
-            ->setFields(['body', 'title'])
-            ->setFields(['summary', 'body'])
-            ->setFields()
-            ->setType('exact')
+            ->addFields(['body', 'title'])
+            ->addFields(['summary', 'body'])
+            ->addFields([])
+            ->setType(SearchType::Exact)
             ->setTerm('foo')
             ->makeQuery($query);
 
@@ -119,15 +117,15 @@ class SearcherTest extends TestCase
     public static function regexProvider(): array
     {
         return [
-            'exact keeps the phrase' => ['exact', 'with care', ['with care']],
-            'contains splits on spaces' => ['contains', 'with care', ['with', 'care']],
-            'words splits on spaces' => ['', 'with care', ['with', 'care']],
-            'no term, no pattern' => ['exact', '', []],
+            'exact keeps the phrase' => [SearchType::Exact, 'with care', ['with care']],
+            'contains splits on spaces' => [SearchType::Contains, 'with care', ['with', 'care']],
+            'words splits on spaces' => [SearchType::Words, 'with care', ['with', 'care']],
+            'no term, no pattern' => [SearchType::Exact, '', []],
         ];
     }
 
     #[DataProvider('regexProvider')]
-    public function testMakeRegex(string $type, string $term, array $expected): void
+    public function testMakeRegex(SearchType $type, string $term, array $expected): void
     {
         $this->assertSame($expected, $this->searcher()->setType($type)->setTerm($term)->regex());
     }
@@ -175,7 +173,7 @@ class SearcherTest extends TestCase
             (object) ['content' => '<p>Alpha.</p><p>Beta.</p>'],
         ];
 
-        $this->searcher()->setType('exact')->setTerm('with care')->parseResults($rows);
+        $this->searcher()->setType(SearchType::Exact)->setTerm('with care')->parseResults($rows);
 
         $this->assertSame(
             '<p>&hellip; w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 <strong>with care</strong>, always.</p>',
@@ -201,7 +199,7 @@ class SearcherTest extends TestCase
     {
         $query = new SelectQuery();
 
-        $this->searcher()->setType('exact')->setTerm($term)->makeQuery($query);
+        $this->searcher()->setType(SearchType::Exact)->setTerm($term)->makeQuery($query);
 
         $this->assertStringEndsWith('WHERE ' . $where, (string) $query);
     }
@@ -256,7 +254,7 @@ class SearcherTest extends TestCase
     public function testTheTermZeroIsSearched(): void
     {
         $query = new SelectQuery();
-        $searcher = $this->searcher()->setType('exact')->setTerm('0');
+        $searcher = $this->searcher()->setType(SearchType::Exact)->setTerm('0');
 
         $searcher->makeQuery($query);
 
@@ -267,14 +265,14 @@ class SearcherTest extends TestCase
     public static function spacingProvider(): array
     {
         return [
-            'contains, trailing space' => ['contains', 'foo ', "(title LIKE '%foo%')", ['foo']],
-            'contains, double space' => ['contains', 'foo  bar', "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
-            'words, leading space' => ['', ' foo bar', "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
+            'contains, trailing space' => [SearchType::Contains, 'foo ', "(title LIKE '%foo%')", ['foo']],
+            'contains, double space' => [SearchType::Contains, 'foo  bar', "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
+            'words, leading space' => [SearchType::Words, ' foo bar', "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
             // 1.1.0: only the space separated words
-            'words, a tab' => ['', "foo\tbar", "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
-            'words, a trailing newline' => ['', "foo\n", "((title LIKE '%foo%'))", ['foo']],
-            'contains, a non-breaking space' => ['contains', "foo\u{00A0}bar", "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
-            'words, a word that is not valid UTF-8 is kept' => ['', "caf\xe9 bar", "((title LIKE '%caf\xe9%' AND title LIKE '%bar%'))", ["caf\xe9", 'bar']],
+            'words, a tab' => [SearchType::Words, "foo\tbar", "((title LIKE '%foo%' AND title LIKE '%bar%'))", ['foo', 'bar']],
+            'words, a trailing newline' => [SearchType::Words, "foo\n", "((title LIKE '%foo%'))", ['foo']],
+            'contains, a non-breaking space' => [SearchType::Contains, "foo\u{00A0}bar", "(title LIKE '%foo%' OR title LIKE '%bar%')", ['foo', 'bar']],
+            'words, a word that is not valid UTF-8 is kept' => [SearchType::Words, "caf\xe9 bar", "((title LIKE '%caf\xe9%' AND title LIKE '%bar%'))", ["caf\xe9", 'bar']],
         ];
     }
 
@@ -283,7 +281,7 @@ class SearcherTest extends TestCase
      * every row.
      */
     #[DataProvider('spacingProvider')]
-    public function testEmptyWordsAreSkipped(string $type, string $term, string $where, array $regex): void
+    public function testEmptyWordsAreSkipped(SearchType $type, string $term, string $where, array $regex): void
     {
         $query = new SelectQuery();
         $searcher = $this->searcher()->setType($type)->setTerm($term);
@@ -297,14 +295,14 @@ class SearcherTest extends TestCase
     public static function blankTermProvider(): array
     {
         return [
-            'exact' => ['exact'],
-            'contains' => ['contains'],
-            'words' => [''],
+            'exact' => [SearchType::Exact],
+            'contains' => [SearchType::Contains],
+            'words' => [SearchType::Words],
         ];
     }
 
     #[DataProvider('blankTermProvider')]
-    public function testAWhitespaceTermIsAnEmptySearch(string $type): void
+    public function testAWhitespaceTermIsAnEmptySearch(SearchType $type): void
     {
         $query = new SelectQuery();
         $searcher = $this->searcher()->setType($type)->setTerm('   ');
@@ -355,5 +353,65 @@ class SearcherTest extends TestCase
 
         $this->assertSame("SELECT 'pages' AS component", (string) $query);
         $this->assertSame([], $searcher->regex());
+    }
+
+    // --- 2.0.0 ---
+
+    public static function inputs(): array
+    {
+        return [
+            'exact' => ['exact', SearchType::Exact],
+            'contains' => ['contains', SearchType::Contains],
+            'words' => ['words', SearchType::Words],
+            'unknown' => ['fuzzy', SearchType::Words],
+            'another case' => ['Exact', SearchType::Words],
+            'empty' => ['', SearchType::Words],
+            'null' => [null, SearchType::Words],
+        ];
+    }
+
+    #[DataProvider('inputs')]
+    public function testTheTypeOfAFormFallsBackToWords(?string $value, SearchType $expected): void
+    {
+        $this->assertSame($expected, SearchType::fromInput($value));
+    }
+
+    /** it added them to the current ones */
+    public function testSetFieldsReplacesTheFields(): void
+    {
+        $query = new SelectQuery();
+
+        $this->searcher()->setFields(['body', 'summary', 'body'])->setType(SearchType::Exact)->setTerm('foo')->makeQuery($query);
+
+        $this->assertStringEndsWith("WHERE (body LIKE '%foo%' OR summary LIKE '%foo%')", (string) $query);
+    }
+
+    /**
+     * A term of non-breaking spaces is not blank for trim() but has no word: it
+     * gave WHERE (), which the database refuses.
+     */
+    #[DataProvider('blankTermProvider')]
+    public function testATermOfUnicodeWhiteSpaceIsAnEmptySearch(SearchType $type): void
+    {
+        $query = new SelectQuery();
+        $rows = [(object) ['content' => '<p>Alpha.</p>']];
+        $searcher = $this->searcher()->setType($type)->setTerm("\u{00A0}\u{202F} ");
+
+        $searcher->makeQuery($query);
+        $searcher->parseResults($rows);
+
+        $this->assertSame("SELECT 'pages' AS component", (string) $query);
+        $this->assertTrue($rows[0]->invalid);
+    }
+
+    /** the 14 words around a match make a beginning of 28 words */
+    public function testARowFoundThroughAnotherColumnGetsTheStartOfItsContent(): void
+    {
+        $words = array_map(fn(int $i) => 'w' . $i, range(1, 40));
+        $rows = [(object) ['content' => '<p>' . implode(' ', $words) . '</p>']];
+
+        $this->searcher()->setTerm('zz')->parseResults($rows);
+
+        $this->assertSame('<p>' . implode(' ', array_slice($words, 0, 28)) . ' &hellip;</p>', $rows[0]->content);
     }
 }

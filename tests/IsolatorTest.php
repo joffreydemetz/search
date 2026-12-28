@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search\Tests;
 
 use JDZ\Search\Isolator;
@@ -12,7 +14,7 @@ class IsolatorTest extends TestCase
     {
         return (new Isolator())
             ->setNumWordsAround($numWordsAround)
-            ->setRegexFromSearchArray($terms)
+            ->setTerms(...$terms)
             ->setContent($html)
             ->highlight()
             ->getContent();
@@ -150,7 +152,7 @@ class IsolatorTest extends TestCase
         }
 
         $output = $isolator
-            ->setRegexFromSearchArray(['target'])
+            ->setTerms('target')
             ->setContent('<p>w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 target end</p>')
             ->highlight()
             ->getContent();
@@ -293,7 +295,7 @@ class IsolatorTest extends TestCase
     #[DataProvider('termSets')]
     public function testHasTermsSaysWhetherAUsableTermRemains(array $terms, bool $expected): void
     {
-        $this->assertSame($expected, (new Isolator())->setRegexFromSearchArray($terms)->hasTerms());
+        $this->assertSame($expected, (new Isolator())->setTerms(...$terms)->hasTerms());
     }
 
     // --- 1.1.0 ---
@@ -332,5 +334,45 @@ class IsolatorTest extends TestCase
         } finally {
             libxml_use_internal_errors($previous);
         }
+    }
+
+    // --- 2.0.0 ---
+
+    public static function beginningProvider(): array
+    {
+        return [
+            'cut inside a paragraph' => ['<p>a b c d e f g h</p>', '<p>a b c d &hellip;</p>'],
+            'cut inside the second paragraph' => ['<p>a b c</p><p>d e f</p>', '<p>a b c [...] d &hellip;</p>'],
+            'cut between two paragraphs' => ['<p>a b</p><p>c d</p><p>e f</p>', '<p>a b [...] c d &hellip;</p>'],
+            'exactly the limit is not cut' => ['<p>a b</p><p>c d</p>', '<p>a b [...] c d</p>'],
+            'shorter is the whole content' => ['<p>a b</p><p>c</p>', '<p>a b [...] c</p>'],
+            'escaped' => ['<p>a &lt;b&gt; c d e</p>', '<p>a &lt;b&gt; c d &hellip;</p>'],
+            'the white space inside the paragraph is not a word' => ["<p> a\u{00A0}b c\td </p>", "<p> a\u{00A0}b c\td </p>"],
+        ];
+    }
+
+    /** without a match the excerpt was the whole content, however long */
+    #[DataProvider('beginningProvider')]
+    public function testWithoutAMatchTheExcerptIsTheFirstWords(string $html, string $expected): void
+    {
+        $this->assertSame($expected, $this->excerpt(['missing'], $html, 2));
+        $this->assertSame($expected, $this->excerpt([], $html, 2));
+    }
+
+    public function testAWindowOfZeroWordsWithoutAMatchIsAnEllipsis(): void
+    {
+        $this->assertSame('<p>&hellip;</p>', $this->excerpt(['missing'], '<p>a b</p>', 0));
+    }
+
+    public function testSettingNoTermClearsTheTerms(): void
+    {
+        $isolator = (new Isolator())->setTerms('care');
+        $this->assertTrue($isolator->hasTerms());
+        $this->assertFalse($isolator->setTerms()->hasTerms());
+    }
+
+    public function testAnEmptyContentGivesAnEmptyExcerpt(): void
+    {
+        $this->assertSame('<p></p>', $this->excerpt(['care'], ''));
     }
 }

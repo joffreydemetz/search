@@ -1,36 +1,34 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search;
 
 /**
- * The page links of a list of results, as a tree of \stdClass objects for a
- * template to render.
+ * Works out the page links of a list of results for a template to render.
  *
  * @author Joffrey Demetz <joffrey.demetz@gmail.com>
  */
-class Pagination
+final class Pagination
 {
     /** the most page numbers listed by getNav() */
-    public const MAX_PAGES_DISPLAYED = 6;
+    public const int MAX_PAGES_DISPLAYED = 6;
 
     /**
-     * The texts of the links, by key: getNav() uses START, PREVIOUS, NEXT and
-     * END; ALL and VIEW_ALL are not used by this class.
+     * The texts of the links, by key.
      *
      * @var array<string, string>
      */
-    protected array $i18n = [
-        'ALL' => 'All',
-        'VIEW_ALL' => 'View all',
+    private array $i18n = [
         'START' => 'Start',
         'END' => 'End',
         'PREVIOUS' => 'Previous',
         'NEXT' => 'Next',
     ];
 
-    protected int $page = 1;
-    protected int $limit = 30;
-    protected int $total = 0;
+    private int $page = 1;
+    private int $limit = 30;
+    private int $total = 0;
 
     /**
      * The current page, from 1; getNav() takes a page out of range as the
@@ -63,7 +61,7 @@ class Pagination
     /**
      * Sets texts of the links, merged over the current ones by key.
      *
-     * @param array<string, string> $i18n  e.g. ['START' => 'Début', 'END' => 'Fin']
+     * @param array<string, string> $i18n  the keys START, PREVIOUS, NEXT and END, e.g. ['START' => 'Début']
      */
     public function setI18n(array $i18n): static
     {
@@ -72,104 +70,50 @@ class Pagination
     }
 
     /**
-     * The page links, or false when there is nothing to page through: no
+     * The page links, or null when there is nothing to page through: no
      * result, a limit of 0 or less, or a single page.
      *
      * The current page is the one set, brought back to 1..last page. The list
      * holds a window of at most MAX_PAGES_DISPLAYED page numbers, starting
      * three pages before the current one (never before page 1) and shifted
      * back to end on the last page when it would reach it. When pages are
-     * left out before or after the window, a placeholder {span: true} stands
-     * for them, at the key of the page next to the window (first - 1, last + 1).
-     *
-     * @return \stdClass|false  an object with:
-     *   - list: array<int, \stdClass> keyed by page number, in display order;
-     *     a page is {page: int, text: string, current?: true}, a placeholder
-     *     {span: true}
-     *   - start: {page: 1, text: START}
-     *   - previous: {page: current - 1, text: PREVIOUS, disabled?: true} (disabled on page 1)
-     *   - next: {page: current + 1, text: NEXT, disabled?: true} (disabled on the last page)
-     *   - end: {page: last page, text: END}
+     * left out before or after the window, a gap stands for them.
      */
-    public function getNav(): \stdClass|false
+    public function getNav(): ?PaginationNav
     {
-        $nbPages = $this->limit ? max(0, (int) ceil($this->total / $this->limit)) : 0;
+        $nbPages = $this->limit > 0 ? (int) ceil($this->total / $this->limit) : 0;
+
+        if ($nbPages < 2) {
+            return null;
+        }
 
         // a page out of range is the nearest one (99 of 5 used to link to 98 and 100)
-        $current = min(max(1, $this->page), max(1, $nbPages));
-        $firstPageDisplayed = $current - (self::MAX_PAGES_DISPLAYED / 2);
+        $current = min(max(1, $this->page), $nbPages);
 
-        if ($firstPageDisplayed < 1) {
-            $firstPageDisplayed = 1;
+        // the window starts three pages before the current one, and ends on the last page at most
+        $first = max(1, min($current - intdiv(self::MAX_PAGES_DISPLAYED, 2), $nbPages - self::MAX_PAGES_DISPLAYED + 1));
+        $last = min($nbPages, $first + self::MAX_PAGES_DISPLAYED - 1);
+
+        $list = [];
+
+        if ($first > 1) {
+            $list[$first - 1] = new PaginationLink(span: true);
         }
 
-        if (($firstPageDisplayed + self::MAX_PAGES_DISPLAYED) > $nbPages) {
-            $lastPageDisplayed = $nbPages;
-
-            if ($nbPages < self::MAX_PAGES_DISPLAYED) {
-                $firstPageDisplayed = 1;
-            } else {
-                $firstPageDisplayed = $nbPages - self::MAX_PAGES_DISPLAYED + 1;
-            }
-        } else {
-            $lastPageDisplayed = ($firstPageDisplayed + self::MAX_PAGES_DISPLAYED - 1);
+        for ($page = $first; $page <= $last; $page++) {
+            $list[$page] = new PaginationLink($page, (string) $page, current: $page === $current);
         }
 
-        if ($nbPages === 1) {
-            return false;
+        if ($last < $nbPages) {
+            $list[$last + 1] = new PaginationLink(span: true);
         }
 
-        $links = new \stdClass();
-        $links->list = [];
-
-        if ($nbPages > self::MAX_PAGES_DISPLAYED && $firstPageDisplayed > 1) {
-            $links->list[$firstPageDisplayed - 1] = new \stdClass();
-            $links->list[$firstPageDisplayed - 1]->span = true;
-        }
-
-        for ($page = $firstPageDisplayed; $page <= $lastPageDisplayed; $page++) {
-            $links->list[$page] = new \stdClass();
-            $links->list[$page]->page = $page;
-            $links->list[$page]->text = (string) $page;
-
-            if ($links->list[$page]->page === $current) {
-                $links->list[$page]->current = true;
-            }
-        }
-
-        if (empty($links->list)) {
-            return false;
-        }
-
-        if ($nbPages > self::MAX_PAGES_DISPLAYED && $lastPageDisplayed < $nbPages) {
-            $links->list[$lastPageDisplayed + 1] = new \stdClass();
-            $links->list[$lastPageDisplayed + 1]->span = true;
-        }
-
-        $links->start = new \stdClass();
-        $links->start->page = 1;
-        $links->start->text = $this->i18n['START'];
-
-        $links->previous = new \stdClass();
-        $links->previous->text = $this->i18n['PREVIOUS'];
-        $links->previous->page = $current - 1;
-
-        $links->next = new \stdClass();
-        $links->next->text = $this->i18n['NEXT'];
-        $links->next->page = $current + 1;
-
-        $links->end = new \stdClass();
-        $links->end->page = $nbPages;
-        $links->end->text = $this->i18n['END'];
-
-        if ($current === 1) {
-            $links->previous->disabled = true;
-        }
-
-        if ($current === $nbPages) {
-            $links->next->disabled = true;
-        }
-
-        return $links;
+        return new PaginationNav(
+            $list,
+            start: new PaginationLink(1, $this->i18n['START']),
+            previous: new PaginationLink($current - 1, $this->i18n['PREVIOUS'], disabled: 1 === $current),
+            next: new PaginationLink($current + 1, $this->i18n['NEXT'], disabled: $nbPages === $current),
+            end: new PaginationLink($nbPages, $this->i18n['END']),
+        );
     }
 }

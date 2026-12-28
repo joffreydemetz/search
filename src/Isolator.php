@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search;
 
 /**
@@ -9,8 +11,13 @@ namespace JDZ\Search;
  *
  * @author Joffrey Demetz <joffrey.demetz@gmail.com>
  */
-class Isolator
+final class Isolator
 {
+    /** the elements kept in a content: the others are stripped, their text kept */
+    private const array BLOCKS = [
+        'div', 'blockquote', 'figure', 'figcaption', 'p', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    ];
+
     private int $numWordsAround = 10;
     /** the terms alternation, quoted for a regex; '' without a usable term */
     private string $regex = '';
@@ -32,14 +39,13 @@ class Isolator
      * UTF-8 are dropped; the others match as literal text (their regex
      * characters quoted), case-insensitively.
      *
-     * @param string[] $searchArray  the terms, e.g. the words of a search
+     * @param string ...$terms  e.g. the words of a search; none clears them
      */
-    public function setRegexFromSearchArray(array $searchArray): static
+    public function setTerms(string ...$terms): static
     {
-        $terms = array_filter($searchArray, fn($term) => '' !== $term && mb_check_encoding($term, 'UTF-8'));
-        $terms = array_map(fn($term) => preg_quote($term, '/'), $terms);
+        $terms = array_filter($terms, fn(string $term) => '' !== $term && mb_check_encoding($term, 'UTF-8'));
 
-        $this->regex = $terms ? implode('|', $terms) : '';
+        $this->regex = implode('|', array_map(fn(string $term) => preg_quote($term, '/'), $terms));
 
         return $this;
     }
@@ -81,7 +87,8 @@ class Isolator
      * setNumWordsAround()), escaped, every match of the excerpt in a <strong>
      * and &hellip; where the paragraph was cut; the excerpts are joined by a
      * space. When no paragraph matches, or no usable term is set, the result
-     * is the whole content: every paragraph, escaped, joined by ' [...] '.
+     * is the start of the content: its first numWordsAround x 2 words, escaped,
+     * the paragraphs joined by ' [...] ', &hellip; at the end when it was cut.
      * Runs of white space become one space. Call setContent() again before
      * the next highlight().
      */
@@ -122,7 +129,7 @@ class Isolator
         if ($found) {
             $this->content = '<p>' . implode(' ', $found) . '</p>';
         } else {
-            $this->content = '<p>' . implode(' [...] ', array_map($this->escape(...), $paragraphs)) . '</p>';
+            $this->content = '<p>' . $this->beginning($paragraphs) . '</p>';
         }
 
         // /u: \s is Unicode white space, as it was with mb_ereg_replace() (deprecated on PHP 8.6)
@@ -192,6 +199,41 @@ class Isolator
     }
 
     /**
+     * The first numWordsAround x 2 words of the paragraphs, for a content the
+     * highlight finds nothing in: a row found through another column, or by an
+     * accent-insensitive collation.
+     *
+     * @param list<string> $paragraphs
+     */
+    private function beginning(array $paragraphs): string
+    {
+        $left = $this->numWordsAround * 2;
+        $kept = [];
+        $cut = false;
+
+        foreach ($paragraphs as $paragraph) {
+            if ($left <= 0) {
+                $cut = true;
+                break;
+            }
+
+            // the white space around the words stays, as in the content
+            $words = preg_split('/(?<=\S)(?=\s+\S)/u', $paragraph) ?: [$paragraph];
+            $cut = count($words) > $left;
+            $kept[] = $this->escape(implode('', array_slice($words, 0, $left)));
+            $left -= count($words);
+        }
+
+        $text = implode(' [...] ', $kept);
+
+        if ($cut) {
+            $text .= ($kept ? ' ' : '') . '&hellip;';
+        }
+
+        return $text;
+    }
+
+    /**
      * The text escaped, every match of the pattern in a <strong>.
      */
     private function mark(string $text, string $pattern): string
@@ -211,57 +253,27 @@ class Isolator
         return htmlspecialchars($text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    private function extractParagraphs(\DOMNode $root, array &$paragraphs = []): array
+    /**
+     * Adds the text nodes of the node to the paragraphs, going through the
+     * elements that cleanContent() keeps.
+     *
+     * @param list<string> $paragraphs
+     */
+    private function extractParagraphs(\DOMNode $node, array &$paragraphs): void
     {
-        $array = [];
-
-        if ($root->nodeType == XML_ELEMENT_NODE) {
-            switch ($root->nodeName) {
-                case 'h1':
-                case 'h2':
-                case 'h3':
-                case 'h4':
-                case 'h5':
-                case 'h6':
-                case 'p':
-                case 'ul':
-                case 'ol':
-                case 'li':
-                case 'div':
-                case 'blockquote':
-                case 'figure':
-                case 'figcaption':
-                    break;
-
-                default:
-                    return $array;
+        if ($node instanceof \DOMText) {
+            if ('' !== trim($node->data, " \n\r\t\v\0\f")) {
+                $paragraphs[] = $node->data;
             }
 
-            $array['_type'] = $root->nodeName;
-
-            if ($root->hasChildNodes()) {
-                $children = $root->childNodes;
-                for ($i = 0, $n = $children->length; $i < $n; $i++) {
-                    $child = $this->extractParagraphs($children->item($i), $paragraphs);
-                    if (!empty($child)) {
-                        $array['_children'][] = $child;
-                    }
-                }
-            }
-
-            return $array;
+            return;
         }
 
-        if ($root->nodeType == XML_TEXT_NODE || $root->nodeType == XML_CDATA_SECTION_NODE) {
-            $value = $root->nodeValue;
-            if ('' !== trim($value, " \n\r\t\v\0\f")) {
-                $array['_type'] = '_text';
-                $array['_content'] = $value;
-                $paragraphs[] = $value;
+        if ($node instanceof \DOMElement && in_array($node->nodeName, self::BLOCKS, true)) {
+            foreach ($node->childNodes as $child) {
+                $this->extractParagraphs($child, $paragraphs);
             }
         }
-
-        return $array;
     }
 
     private function cleanContent(string $content): string
@@ -277,7 +289,7 @@ class Isolator
         $content = (string) preg_replace('/ class="[^"]+"/', '', $content);
         // the form feed too, on every PHP version (8.6 added it to trim()'s default list)
         $content = trim($content, " \n\r\t\v\0\f");
-        $content = strip_tags($content, '<div><blockquote><figure><figcaption><p><ul><ol><li><h1><h2><h3><h4><h5><h6>');
+        $content = strip_tags($content, self::BLOCKS);
 
         return $content;
     }

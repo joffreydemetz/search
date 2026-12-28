@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search\Contract;
 
 use JDZ\Database\Contract\DatabaseInterface;
 use JDZ\Database\Query\SelectQuery;
+use JDZ\Search\SearchType;
 
 /**
  * A component of the site search: adds its conditions to the search query,
@@ -27,17 +30,23 @@ interface SearcherInterface
      */
     public function setTitle(string $title): static;
     /**
-     * Adds columns to search in. They go into the SQL as given: developer
-     * constants, never user input.
+     * The columns to search in, instead of the current ones. They go into the
+     * SQL as given: developer constants, never user input.
      *
      * @param string[] $fields  column names or SQL expressions, e.g. 'blog.title'
      */
     public function setFields(array $fields): static;
     /**
-     * How the term matches: 'exact' (the whole term), 'contains' (any of its
-     * words), anything else (every word, in the same field).
+     * Adds columns to search in to the current ones, see setFields().
+     *
+     * @param string[] $fields  column names or SQL expressions, e.g. 'blog.title'
      */
-    public function setType(string $type): static;
+    public function addFields(array $fields): static;
+    /**
+     * How the term matches. A type that comes from a form or a URL goes
+     * through SearchType::fromInput().
+     */
+    public function setType(SearchType $type): static;
     /**
      * The search term; null is ''. A blank term adds no condition.
      */
@@ -68,5 +77,5 @@ interface SearcherInterface
      *
      * @param object[] $rows  the rows of the query, e.g. from loadObjectList()
      */
-    public function parseResults(array &$rows): void;
+    public function parseResults(array $rows): void;
 }

@@ -1,163 +1,170 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search\Tests;
 
 use JDZ\Database\Contract\DatabaseInterface;
-use JDZ\Database\Contract\QueryInterface;
 use JDZ\Database\Exception\DatabaseException;
-use JDZ\Database\ParamType;
+use JDZ\Database\Exception\ExecutionFailureException;
+use JDZ\Database\Pdo\PdoSqliteDatabase;
+use JDZ\Database\Query\SelectQuery;
+use JDZ\Search\Exception\SearchException;
 use JDZ\Search\Repository\SearchRepository;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
+#[RequiresPhpExtension('pdo_sqlite')]
 class SearchRepositoryTest extends TestCase
 {
-    /** @var QueryInterface[] every query handed to setQuery() */
-    private array $queries = [];
+    private DatabaseInterface $database;
 
-    /** @var QueryInterface[] the current query at each execute() */
+    /** @var string[] the verb of each query the racing database executes */
     private array $executed = [];
 
-    private function capturingDatabase(mixed $existing = null, ?\Exception $lookupFailure = null, ?\Exception $executeFailure = null): DatabaseInterface
+    protected function setUp(): void
     {
-        $this->queries = [];
-        $this->executed = [];
+        $this->database = new PdoSqliteDatabase(['dbname' => ':memory:', 'tblprefix' => 'x_']);
+        $this->statement(
+            'CREATE TABLE x_search (component VARCHAR(50) NOT NULL, term VARCHAR(255) NOT NULL,'
+            . ' hits INT NOT NULL DEFAULT 1, PRIMARY KEY (component, term))',
+        );
+    }
 
+    private function statement(string $sql): void
+    {
+        $this->database->setQuery($sql);
+        $this->database->execute();
+    }
+
+    /** @return array<int, array{string, string, int}> */
+    private function rows(): array
+    {
+        $this->database->setQuery((new SelectQuery())->select('component, term, hits')->from('#__search')->order('component, term'));
+
+        return array_map(
+            fn(\stdClass $row) => [$row->component, $row->term, (int) $row->hits],
+            $this->database->loadObjectList(),
+        );
+    }
+
+    private function save(string $component, string $term, ?DatabaseInterface $database = null): void
+    {
+        (new SearchRepository())->setDbo($database ?? $this->database)->setComponent($component)->setTerm($term)->save();
+    }
+
+    public function testANewTermIsInsertedThenItsHitsAreCounted(): void
+    {
+        $this->save('pages', "l'eau");
+        $this->assertSame([['pages', "l'eau", 1]], $this->rows());
+
+        $this->save('pages', "l'eau");
+        $this->save('pages', "l'eau");
+        $this->save('blog', "l'eau");
+        $this->save('pages', 'eau');
+        $this->assertSame([['blog', "l'eau", 1], ['pages', 'eau', 1], ['pages', "l'eau", 3]], $this->rows());
+    }
+
+    /** 1.1.0: the lookup read the component itself, so a component '' or '0' read as "no row" */
+    public function testAComponentNamedZeroOrNothingIsCounted(): void
+    {
+        foreach (['', '0', '', '0'] as $component) {
+            $this->save($component, '0');
+        }
+
+        $this->assertSame([['', '0', 2], ['0', '0', 2]], $this->rows());
+    }
+
+    public static function terms(): array
+    {
+        return [
+            'an empty term' => ['', ''],
+            'as long as the column' => [str_repeat("\u{e9}", 255), str_repeat("\u{e9}", 255)],
+            'cut to the column, in characters' => [str_repeat("\u{e9}", 300), str_repeat("\u{e9}", 255)],
+            'not valid UTF-8' => ["caf\xe9", 'caf?'],
+        ];
+    }
+
+    /** what a visitor types never makes the log fail */
+    #[DataProvider('terms')]
+    public function testATermIsMadeToFitTheColumn(string $term, string $stored): void
+    {
+        $this->save('pages', $term);
+        $this->save('pages', $term);
+
+        $this->assertSame([['pages', $stored, 2]], $this->rows());
+    }
+
+    /** save() returned false, without saying why */
+    public function testAFailureOfTheDatabaseIsLetThrough(): void
+    {
+        $this->statement('DROP TABLE x_search');
+
+        $this->expectException(DatabaseException::class);
+        $this->save('pages', 'foo');
+    }
+
+    /** @param list<int> $affected the rows each UPDATE changes */
+    private function racingDatabase(array $affected, DatabaseException $insertFailure): DatabaseInterface
+    {
+        $current = '';
         $database = $this->createStub(DatabaseInterface::class);
-        $database->method('setQuery')->willReturnCallback(function (QueryInterface|string $query) {
-            $this->queries[] = $query;
+        $database->method('setQuery')->willReturnCallback(function ($query) use (&$current) {
+            $current = (string) $query;
             return $query;
         });
-        if ($lookupFailure) {
-            $database->method('loadResult')->willThrowException($lookupFailure);
-        } else {
-            $database->method('loadResult')->willReturn($existing);
-        }
-        $database->method('execute')->willReturnCallback(function () use ($executeFailure) {
-            if ($executeFailure) {
-                throw $executeFailure;
-            }
-            $this->executed[] = end($this->queries);
-            return true;
+        $database->method('execute')->willReturnCallback(function () use (&$current, $insertFailure) {
+            $this->executed[] = strtok($current, ' ');
+            return str_starts_with($current, 'INSERT') ? throw $insertFailure : true;
+        });
+        $database->method('getAffectedRows')->willReturnCallback(function () use (&$affected) {
+            return array_shift($affected);
         });
 
         return $database;
     }
 
-    private function save(DatabaseInterface $database): bool
+    public function testATermInsertedByAnotherVisitorMeanwhileIsCounted(): void
     {
-        return (new SearchRepository())
-            ->setDbo($database)
-            ->setComponent('pages')
-            ->setTerm('foo')
-            ->save();
+        $this->save('pages', 'foo', $this->racingDatabase([0, 1], new ExecutionFailureException('duplicate')));
+
+        $this->assertSame(['UPDATE', 'INSERT', 'UPDATE'], $this->executed);
     }
 
-    private static function bindings(QueryInterface $query): array
+    public function testAnInsertThatFailsForAnotherReasonIsLetThrough(): void
     {
-        return array_map(get_object_vars(...), $query->getBounded());
+        $failure = new ExecutionFailureException('read only');
+
+        $this->expectExceptionObject($failure);
+        $this->save('pages', 'foo', $this->racingDatabase([0, 0], $failure));
     }
 
-    private static function expectedBindings(): array
+    public static function incomplete(): array
     {
-        $bind = fn(string $param, string $value) => [
-            'param' => $param,
-            'value' => $value,
-            'dataType' => ParamType::STR->value,
-            'maxLength' => 0,
-            'driverOptions' => null,
-        ];
-
         return [
-            ':component' => $bind(':component', 'pages'),
-            ':term' => $bind(':term', 'foo'),
+            'no database' => [['component', 'term']],
+            'no component' => [['dbo', 'term']],
+            'no term' => [['dbo', 'component']],
         ];
     }
 
-    private function assertLookup(QueryInterface $query): void
+    /** it was an Error: an uninitialized property */
+    #[DataProvider('incomplete')]
+    public function testSaveWithoutASettingThrows(array $given): void
     {
-        $this->assertSame(
-            'SELECT component' . PHP_EOL
-            . 'FROM #__search' . PHP_EOL
-            . 'WHERE component = :component AND term = :term',
-            (string) $query,
-        );
-        $this->assertSame(self::expectedBindings(), self::bindings($query));
-    }
-
-    private function assertInsert(QueryInterface $query): void
-    {
-        $this->assertSame(
-            'INSERT INTO #__search' . PHP_EOL
-            . '(component, term)' . PHP_EOL
-            . 'VALUES (:component, :term)',
-            (string) $query,
-        );
-        $this->assertSame(self::expectedBindings(), self::bindings($query));
-    }
-
-    public function testKnownTermIncrementsItsHits(): void
-    {
-        $this->assertTrue($this->save($this->capturingDatabase('pages')));
-
-        $this->assertCount(2, $this->queries);
-        $this->assertLookup($this->queries[0]);
-        $this->assertSame(
-            'UPDATE #__search' . PHP_EOL
-            . 'SET hits = hits+1' . PHP_EOL
-            . 'WHERE component = :component AND term = :term',
-            (string) $this->queries[1],
-        );
-        $this->assertSame(self::expectedBindings(), self::bindings($this->queries[1]));
-        $this->assertSame([$this->queries[1]], $this->executed);
-    }
-
-    /** 1.1.0: the lookup read the component itself, so a component '' or '0' read as "no row" */
-    public function testAKnownTermOfAComponentNamedZeroIncrementsItsHits(): void
-    {
-        foreach (['', '0'] as $component) {
-            $this->assertTrue($this->save($this->capturingDatabase($component)));
-            $this->assertStringStartsWith('UPDATE #__search', (string) $this->queries[1]);
+        $repository = new SearchRepository();
+        if (in_array('dbo', $given, true)) {
+            $repository->setDbo($this->database);
         }
-    }
+        if (in_array('component', $given, true)) {
+            $repository->setComponent('pages');
+        }
+        if (in_array('term', $given, true)) {
+            $repository->setTerm('foo');
+        }
 
-    public function testNewTermIsInserted(): void
-    {
-        $this->assertTrue($this->save($this->capturingDatabase(null)));
-
-        $this->assertCount(2, $this->queries);
-        $this->assertLookup($this->queries[0]);
-        $this->assertInsert($this->queries[1]);
-        $this->assertSame([$this->queries[1]], $this->executed);
-    }
-
-    public function testFailedLookupFallsBackToInsert(): void
-    {
-        $this->assertTrue($this->save($this->capturingDatabase(lookupFailure: new DatabaseException('table missing'))));
-
-        $this->assertCount(2, $this->queries);
-        $this->assertLookup($this->queries[0]);
-        $this->assertInsert($this->queries[1]);
-        $this->assertSame([$this->queries[1]], $this->executed);
-    }
-
-    public function testFailedInsertIsSwallowedAndReportsFalse(): void
-    {
-        $this->assertFalse($this->save($this->capturingDatabase(null, executeFailure: new DatabaseException('duplicate'))));
-
-        $this->assertCount(2, $this->queries);
-        $this->assertInsert($this->queries[1]);
-    }
-
-    /**
-     * Only the lookup may fail over to the INSERT: a failed UPDATE used to insert
-     * a second row for the same component and term.
-     */
-    public function testAFailedUpdateIsNotFollowedByAnInsert(): void
-    {
-        $this->assertFalse($this->save($this->capturingDatabase('pages', executeFailure: new DatabaseException('lock wait timeout'))));
-
-        $this->assertCount(2, $this->queries);
-        $this->assertLookup($this->queries[0]);
-        $this->assertStringStartsWith('UPDATE #__search' . PHP_EOL, (string) $this->queries[1]);
+        $this->expectException(SearchException::class);
+        $repository->save();
     }
 }

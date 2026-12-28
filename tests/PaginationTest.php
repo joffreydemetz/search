@@ -1,41 +1,35 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search\Tests;
 
 use JDZ\Search\Pagination;
+use JDZ\Search\PaginationLink;
+use JDZ\Search\PaginationNav;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 class PaginationTest extends TestCase
 {
-    private static function page(int $page): array
+    private static function page(int $page): PaginationLink
     {
-        return ['page' => $page, 'text' => (string) $page];
+        return new PaginationLink($page, (string) $page);
     }
 
-    private static function current(int $page): array
+    private static function current(int $page): PaginationLink
     {
-        return ['page' => $page, 'text' => (string) $page, 'current' => true];
+        return new PaginationLink($page, (string) $page, current: true);
     }
 
-    private static function gap(): array
+    private static function gap(): PaginationLink
     {
-        return ['span' => true];
+        return new PaginationLink(span: true);
     }
 
-    private static function step(string $text, int $page, bool $disabled = false): array
+    private static function step(string $text, int $page, bool $disabled = false): PaginationLink
     {
-        return ['text' => $text, 'page' => $page] + ($disabled ? ['disabled' => true] : []);
-    }
-
-    /** Recursively turns the stdClass tree into arrays, keys and order kept. */
-    private static function toArray(mixed $value): mixed
-    {
-        if (is_object($value)) {
-            $value = get_object_vars($value);
-        }
-
-        return is_array($value) ? array_map(self::toArray(...), $value) : $value;
+        return new PaginationLink($page, $text, disabled: $disabled);
     }
 
     public static function navProvider(): array
@@ -94,17 +88,19 @@ class PaginationTest extends TestCase
     }
 
     #[DataProvider('navProvider')]
-    public function testNavigation(int $page, int $limit, int $total, array $list, array $previous, array $next, int $lastPage): void
+    public function testNavigation(int $page, int $limit, int $total, array $list, PaginationLink $previous, PaginationLink $next, int $lastPage): void
     {
         $nav = (new Pagination())->setPage($page)->setLimit($limit)->setTotal($total)->getNav();
 
-        $this->assertSame([
-            'list' => $list,
-            'start' => ['page' => 1, 'text' => 'Start'],
-            'previous' => $previous,
-            'next' => $next,
-            'end' => ['page' => $lastPage, 'text' => 'End'],
-        ], self::toArray($nav));
+        $this->assertInstanceOf(PaginationNav::class, $nav);
+        $this->assertSame(array_keys($list), array_keys($nav->list));
+        $this->assertSame(serialize(new PaginationNav(
+            $list,
+            self::step('Start', 1),
+            $previous,
+            $next,
+            self::step('End', $lastPage),
+        )), serialize($nav));
     }
 
     public static function noNavigationProvider(): array
@@ -121,7 +117,7 @@ class PaginationTest extends TestCase
     #[DataProvider('noNavigationProvider')]
     public function testNoNavigation(int $page, int $limit, int $total): void
     {
-        $this->assertFalse((new Pagination())->setPage($page)->setLimit($limit)->setTotal($total)->getNav());
+        $this->assertNull((new Pagination())->setPage($page)->setLimit($limit)->setTotal($total)->getNav());
     }
 
     public function testI18nOverridesKeepTheOtherLabels(): void

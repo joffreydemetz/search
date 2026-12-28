@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace JDZ\Search;
 
 use JDZ\Database\Contract\DatabaseInterface;
@@ -26,8 +28,7 @@ abstract class Searcher implements SearcherInterface
      */
     protected array $fields = [];
     protected string $term = '';
-    /** 'exact', 'contains', or anything else for every word: see setType() */
-    protected string $type = '';
+    protected SearchType $type = SearchType::Words;
 
     private Isolator $isolator;
 
@@ -68,30 +69,35 @@ abstract class Searcher implements SearcherInterface
     }
 
     /**
-     * Adds columns to search in: merged with the current fields, duplicates
-     * dropped; it does not replace them.
+     * The columns to search in, instead of the current ones, duplicates dropped.
      *
      * The names go into the SQL as given (only the terms are quoted and
      * LIKE-escaped): they must be developer constants, never user input.
      *
      * @param string[] $fields  column names or SQL expressions, e.g. 'blog.title'
      */
-    public function setFields(array $fields = []): static
+    public function setFields(array $fields): static
     {
-        $this->fields = array_merge($this->fields, $fields);
-        $this->fields = array_unique($this->fields);
+        $this->fields = array_values(array_unique($fields));
         return $this;
     }
 
     /**
-     * How the term matches:
-     * - 'exact': the whole term, as one string, in any field;
-     * - 'contains': any of its words in any field;
-     * - anything else (the default ''): every word, all in the same field.
+     * Adds columns to search in to the current ones, see setFields().
      *
-     * Words are separated by spaces.
+     * @param string[] $fields  column names or SQL expressions, e.g. 'blog.title'
      */
-    public function setType(string $type): static
+    public function addFields(array $fields): static
+    {
+        return $this->setFields([...$this->fields, ...$fields]);
+    }
+
+    /**
+     * How the term matches (every word in the same field by default). Words
+     * are separated by white space. A type that comes from a form or a URL
+     * goes through SearchType::fromInput().
+     */
+    public function setType(SearchType $type): static
     {
         $this->type = $type;
         return $this;
@@ -156,20 +162,17 @@ abstract class Searcher implements SearcherInterface
         $query
           ->select($this->dbo->quote($this->name) . ' AS component');
 
-        if ('' !== trim($this->term, " \n\r\t\v\0\f")) {
+        if ($this->hasTerm()) {
             // no field gave WHERE (): a syntax error from the database
             if (!$this->fields) {
                 throw new SearchException('No field to search in: ' . $this->name);
             }
 
-            $or = [];
-            if ('exact' === $this->type) {
-                $this->exactSearch($or, $this->term);
-            } elseif ('contains' === $this->type) {
-                $this->containsSearch($or, $this->term);
-            } else {
-                $this->wordsSearch($or, $this->term);
-            }
+            $or = match ($this->type) {
+                SearchType::Exact => $this->exactSearch($this->term),
+                SearchType::Contains => $this->containsSearch($this->term),
+                SearchType::Words => $this->wordsSearch($this->term),
+            };
 
             $query->where('(' . implode(' OR ', $or) . ')');
         }
@@ -187,11 +190,11 @@ abstract class Searcher implements SearcherInterface
      *
      * @param object[] $rows  the rows of the query, e.g. from loadObjectList()
      */
-    public function parseResults(array &$rows): void
+    public function parseResults(array $rows): void
     {
         $this->isolator
           ->setNumWordsAround(14)
-          ->setRegexFromSearchArray($this->makeRegex());
+          ->setTerms(...$this->makeRegex());
 
         foreach ($rows as $row) {
             if (!isset($row->group)) {
@@ -225,15 +228,19 @@ abstract class Searcher implements SearcherInterface
     }
 
     /**
-     * Appends to $or one LIKE per field for the whole term.
+     * One LIKE per field for the whole term.
      *
-     * @param string[] $or  the conditions to join with OR
+     * @return list<string>  the conditions to join with OR
      */
-    protected function exactSearch(array &$or, string $searched): void
+    protected function exactSearch(string $searched): array
     {
+        $or = [];
+
         foreach ($this->fields as $field) {
             $or[] = $this->like($field, $searched);
         }
+
+        return $or;
     }
 
     /**
@@ -253,12 +260,13 @@ abstract class Searcher implements SearcherInterface
     }
 
     /**
-     * Appends to $or one LIKE per field and word: any word in any field.
+     * One LIKE per field and word: any word in any field.
      *
-     * @param string[] $or  the conditions to join with OR
+     * @return list<string>  the conditions to join with OR
      */
-    protected function containsSearch(array &$or, string $searched): void
+    protected function containsSearch(string $searched): array
     {
+        $or = [];
         $words = $this->words($searched);
 
         foreach ($this->fields as $field) {
@@ -266,16 +274,18 @@ abstract class Searcher implements SearcherInterface
                 $or[] = $this->like($field, $word);
             }
         }
+
+        return $or;
     }
 
     /**
-     * Appends to $or, per field, the AND of one LIKE per word: every word in
-     * that same field.
+     * Per field, the AND of one LIKE per word: every word in that same field.
      *
-     * @param string[] $or  the conditions to join with OR
+     * @return list<string>  the conditions to join with OR
      */
-    protected function wordsSearch(array &$or, string $searched): void
+    protected function wordsSearch(string $searched): array
     {
+        $or = [];
         $words = $this->words($searched);
 
         foreach ($this->fields as $field) {
@@ -285,34 +295,37 @@ abstract class Searcher implements SearcherInterface
             }
             $or[] = '(' . implode(' AND ', $and) . ')';
         }
+
+        return $or;
     }
 
     /**
-     * The terms to highlight: the whole term for 'exact', its words otherwise;
-     * none when the term is blank.
+     * Whether the term is more than white space (of any kind: a non-breaking
+     * space alone has no word to search either).
+     */
+    private function hasTerm(): bool
+    {
+        return [] !== $this->words($this->term);
+    }
+
+    /**
+     * The terms to highlight: the whole term for an exact search, its words
+     * otherwise; none when the term is blank.
      *
-     * @return string[]
+     * @return list<string>
      */
     protected function makeRegex(): array
     {
-        $arrayForRegex = [];
+        $words = $this->words($this->term);
 
-        if ('' !== trim($this->term, " \n\r\t\v\0\f")) {
-            if ('exact' === $this->type) {
-                $arrayForRegex[] = $this->term;
-            } else {
-                $arrayForRegex = $this->words($this->term);
-            }
-        }
-
-        return $arrayForRegex;
+        return $words && SearchType::Exact === $this->type ? [$this->term] : $words;
     }
 
     /**
      * The words of a term, split on any white space, without the empty ones that
      * double, leading or trailing spaces leave (LIKE '%%' matches every row).
      *
-     * @return string[]
+     * @return list<string>
      */
     protected function words(string $searched): array
     {
